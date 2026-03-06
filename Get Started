@@ -194,6 +194,14 @@ pip install -r requirements.txt
 uvicorn src.server:app --reload
 ```
 
+
+```html pages
+
+cd src/web
+python -m http.server 8080
+
+```
+
 Open browser → Done ✅
 
 ---
