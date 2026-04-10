@@ -36,12 +36,12 @@ class DyslexiaMLDetector:
                 with open(self.model_path, 'rb') as f:
                     self.model = pickle.load(f)
                 self.is_loaded = True
-                logger.info(f"✅ ML Model loaded successfully from {self.model_path}")
+                logger.info(f"ML model loaded successfully from {self.model_path}")
             else:
-                logger.warning(f"⚠️ Model file not found at {self.model_path}. Using fallback detection.")
+                logger.warning(f"Model file not found at {self.model_path}. Using fallback detection.")
                 self.is_loaded = False
         except Exception as e:
-            logger.error(f"❌ Error loading model: {e}. Using fallback detection.")
+            logger.error(f"Error loading model: {e}. Using fallback detection.")
             self.is_loaded = False
     
     def extract_features(self, payload: Dict) -> Dict:
@@ -215,7 +215,10 @@ class DyslexiaMLDetector:
             try:
                 if hasattr(self.model.named_steps['gb'], 'feature_importances_'):
                     importances = self.model.named_steps['gb'].feature_importances_
-                    feature_names = self.model.named_steps['pre'].get_feature_names_out()
+                    if 'pre' in self.model.named_steps:
+                        feature_names = self.model.named_steps['pre'].get_feature_names_out()
+                    else:
+                        feature_names = [f"feature_{idx}" for idx in range(len(importances))]
                     feature_importance = dict(zip(feature_names, importances.tolist()))
             except:
                 pass

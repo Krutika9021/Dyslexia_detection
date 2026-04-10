@@ -1,7 +1,7 @@
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 import json
 import os
 import csv
@@ -21,10 +21,19 @@ except ImportError:
 try:
     from ml_detector import get_detector
     ml_detector = get_detector()
-    print("✅ ML Detector initialized")
+    if not getattr(ml_detector, "is_loaded", False):
+        raise RuntimeError(
+            "ML model was not loaded. Train the model first using: python src/train_model.py"
+        )
+    print("ML detector initialized")
 except ImportError as e:
     print(f"Warning: Could not import ML detector: {e}")
     ml_detector = None
+
+try:
+    from db import get_connection
+except ImportError:
+    get_connection = None
 
 app = FastAPI(title="Dyslexia Detection API")
 
@@ -43,14 +52,70 @@ SESSIONS_DIR = "data/sessions"
 os.makedirs(RESULTS_DIR, exist_ok=True)
 os.makedirs(SESSIONS_DIR, exist_ok=True)
 
-class AssessmentData(BaseModel):
-    name: str
-    age: int
-    grade: int
-    score: int
+class GazePoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: float
+    y: float
+    timestamp: float = Field(ge=0)
+
+
+class FixationStats(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    mean_duration: float = Field(ge=0)
+    count: int | None = Field(default=None, ge=0)
+
+
+class RegressionStats(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    count: int = Field(ge=0)
+
+
+class DyslexiaSessionData(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    session_id: str
+    user_id: str
+    game_type: str
+    difficulty: str
+    score: int = Field(ge=0)
+    total: int = Field(gt=0)
     accuracy: float
-    gaze_stream: list
-    timestamp: str
+    gaze_stream: list[GazePoint]
+    fixation_stats: FixationStats
+    regressions: RegressionStats
+    reading_speed_wpm: float = Field(ge=0)
+    timestamp: datetime
+
+    @field_validator("session_id", "user_id", "game_type", "difficulty")
+    @classmethod
+    def validate_non_empty_string(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("must be a non-empty string")
+        return value.strip()
+
+    @field_validator("accuracy")
+    @classmethod
+    def validate_accuracy_range(cls, value: float) -> float:
+        if not 0 <= value <= 1:
+            raise ValueError("accuracy must be between 0 and 1")
+        return value
+
+    @field_validator("gaze_stream")
+    @classmethod
+    def validate_gaze_stream(cls, value: list[GazePoint]) -> list[GazePoint]:
+        if not value:
+            raise ValueError("gaze_stream must not be empty")
+        return value
+
+    @model_validator(mode="after")
+    def validate_accuracy_matches_score(self):
+        expected_accuracy = self.score / self.total
+        if abs(self.accuracy - expected_accuracy) > 1e-6:
+            raise ValueError("accuracy must equal score / total")
+        return self
 
 @app.get("/")
 def root():
@@ -156,24 +221,29 @@ def calculate_risk_with_ml(payload):
 @app.post("/save-data")
 async def save_data(req: Request):
     try:
-        payload = await req.json()
+        raw_payload = await req.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON")
-    
-    name = payload.get("name", "Unknown")
-    age = payload.get("age", "N/A")
-    grade = payload.get("grade", "N/A")
-    score = payload.get("score", 0)
-    total = payload.get("total", 10)
-    accuracy = (score / total) * 100 if total else 0
 
-    # Session ID for student
-    session_id = payload.get("session_id")
-    if not session_id:
-        raise HTTPException(status_code=400, detail="Missing session ID")
+    try:
+        validated_payload = DyslexiaSessionData.model_validate(raw_payload)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=exc.errors())
 
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print("[save-data] validated payload", validated_payload.model_dump(mode="json"))
+
+    payload = validated_payload.model_dump(mode="json")
+    name = raw_payload.get("name", "Unknown")
+    age = raw_payload.get("age", "N/A")
+    grade = raw_payload.get("grade", "N/A")
+    score = validated_payload.score
+    total = validated_payload.total
+    accuracy = validated_payload.accuracy * 100
+    session_id = validated_payload.session_id
+
+    timestamp = validated_payload.timestamp.strftime("%Y-%m-%d %H:%M:%S")
     session_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    db_inserted = False
 
     
     print(f"\n{'='*60}")
@@ -248,20 +318,6 @@ async def save_data(req: Request):
   
     filename = f"{session_id}.json"
     filepath = os.path.join(RESULTS_DIR, filename)
-
-    server_derived_features = None
-    if derive_features_from_session:
-        try:
-            session_data = {
-                "session_id": session_id,
-                "gaze_stream": payload.get("gaze_stream", []),
-                "task_timestamps": payload.get("task_timestamps", []),
-                "errors": payload.get("errors", []),
-                "meta": payload.get("device_metadata", {})
-            }
-            server_derived_features = derive_features_from_session(session_data)
-        except Exception as e:
-            print(f"Warning: Could not compute server-side features: {e}")
 
     server_derived_features = None
     if derive_features_from_session:
@@ -386,10 +442,61 @@ async def save_data(req: Request):
             timestamp
         ])
 
+    # Postgres persistence (non-blocking for existing flow).
+    if get_connection:
+        conn = None
+        cur = None
+        try:
+            conn = get_connection()
+            cur = conn.cursor()
+            cur.execute("""
+            INSERT INTO dyslexia_sessions (
+                session_id, user_id, game_type, difficulty, score, total,
+                accuracy, fixation_mean_dur, regressions_count, reading_speed_wpm, risk, timestamp
+            )
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT (session_id) DO UPDATE SET
+                user_id = EXCLUDED.user_id,
+                game_type = EXCLUDED.game_type,
+                difficulty = EXCLUDED.difficulty,
+                score = EXCLUDED.score,
+                total = EXCLUDED.total,
+                accuracy = EXCLUDED.accuracy,
+                fixation_mean_dur = EXCLUDED.fixation_mean_dur,
+                regressions_count = EXCLUDED.regressions_count,
+                reading_speed_wpm = EXCLUDED.reading_speed_wpm,
+                risk = EXCLUDED.risk,
+                timestamp = EXCLUDED.timestamp
+            """, (
+                session_id,
+                validated_payload.user_id,
+                validated_payload.game_type,
+                validated_payload.difficulty,
+                score,
+                total,
+                validated_payload.accuracy,
+                validated_payload.fixation_stats.mean_duration,
+                validated_payload.regressions.count,
+                validated_payload.reading_speed_wpm,
+                risk,
+                validated_payload.timestamp
+            ))
+            conn.commit()
+            db_inserted = True
+            print(f"[save-data] DB insert success for session_id={session_id}")
+        except Exception as db_error:
+            print(f"Warning: Failed to insert result into Postgres: {db_error}")
+        finally:
+            if cur:
+                cur.close()
+            if conn:
+                conn.close()
+
     return {
         "message": "Assessment saved successfully",
         "file": filename,
         "session_file": session_filename,
+        "db_saved": db_inserted,
         "risk": risk,
         "risk_score": risk_score,
         "confidence": confidence,
@@ -399,10 +506,40 @@ async def save_data(req: Request):
 
 @app.get("/my-result/{session_id}")
 def get_my_result(session_id: str):
-    fpath = os.path.join(RESULTS_DIR, f"{session_id}.json")
+    if not get_connection:
+        raise HTTPException(status_code=500, detail="Database connection is not configured")
 
-    if not os.path.exists(fpath):
-        raise HTTPException(status_code=404, detail="Result not found")
+    conn = None
+    cur = None
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT session_id, user_id, game_type, difficulty,
+                   score, total, accuracy,
+                   fixation_mean_dur, regressions_count,
+                   reading_speed_wpm, risk, timestamp
+            FROM dyslexia_sessions
+            WHERE session_id = %s
+            """,
+            (session_id,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Result not found")
 
-    with open(fpath, "r", encoding="utf-8") as f:
-        return json.load(f)
+        columns = [desc[0] for desc in cur.description]
+        result = dict(zip(columns, row))
+        if isinstance(result.get("timestamp"), datetime):
+            result["timestamp"] = result["timestamp"].isoformat()
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to fetch result: {exc}")
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
