@@ -91,3 +91,11 @@ Zenodo, CC-BY 4.0. https://doi.org/10.5281/zenodo.13332134
 |---|---|---|---|
 | ETDD70 (real data, 70 subjects) | 0.857 | 0.853 | 0.894 |
 | Live browser model (1500-row synthetic set) | 0.991 | 0.979 | 0.995 |
+
+## Screenshots
+
+![index.html](docs/images/index.html.png)
+![calibration.html](docs/images/calibration.html.png)
+![assessment.html](docs/images/assessment.html.png)
+![dashboard.html](docs/images/dashboard.html.png)
+![admin.html](docs/images/admin.html.png)

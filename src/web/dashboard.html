@@ -41,7 +41,7 @@
       }
 
       try {
-        const res = await fetch(`http://127.0.0.1:8000/my-result/${sessionId}`);
+        const res = await fetch(`http://127.0.0.1:8077/my-result/${sessionId}`);
         if (!res.ok) {
           alert("Could not load your result.");
           return;

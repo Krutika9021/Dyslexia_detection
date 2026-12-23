@@ -208,7 +208,7 @@
 
   async function loadResults() {
     try {
-      const res = await fetch("http://127.0.0.1:8000/list-results", {
+      const res = await fetch("http://127.0.0.1:8077/list-results", {
         headers: { "X-Admin": "true" }
       });
 
@@ -227,7 +227,7 @@
         <tr>
           <td colspan="11" style="color: red; padding: 20px;">
             ❌ Error loading results: ${error.message}<br>
-            Make sure the server is running on http://127.0.0.1:8000
+            Make sure the server is running on http://127.0.0.1:8077
           </td>
         </tr>
       `;
@@ -298,7 +298,7 @@
     }
     
     try {
-      const res = await fetch(`http://127.0.0.1:8000/result/${fileName}?X-Admin=true`, {
+      const res = await fetch(`http://127.0.0.1:8077/result/${fileName}?X-Admin=true`, {
         headers: { "X-Admin": "true" }
       });
       
