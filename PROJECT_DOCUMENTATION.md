@@ -227,7 +227,16 @@ with open(session_filepath, "w") as f:
 
 3. **Saves Model:**
    - Saves to `models/gb_eye_pipeline.pkl`
-   - Includes preprocessing pipeline
+   - Includes preprocessing pipeline (step names `pre`, `gb`)
+   - Regenerated today by `src/train_live_model.py` (the legacy pickle was
+     trained under an older sklearn and no longer unpickles)
+
+**Note on the two-model setup:** the live web app sends a 15-field payload
+(`age, grade, reading_speed, accuracy, fixation/saccade stats, …`). That schema
+is what `models/gb_eye_pipeline.pkl` is trained on — a browser can't produce the
+126 real per-task features below. The ETDD70 real-data model is a *separate*
+model, used via `DyslexiaMLDetector.predict_etdd70()` when you have a real
+feature row. Both load in `src/ml_detector.py`.
 
 **Dataset Generation Logic:**
 ```python
@@ -237,6 +246,64 @@ accuracy = 0.9 - 0.2*dyslexia      # Lower accuracy
 fixation_mean_dur = 200 + 80*dyslexia  # Longer fixations
 regressions_count = 3 + 4*dyslexia     # More regressions
 ```
+
+---
+
+### Real-Data Pipeline (ETDD70)
+
+The project also trains and evaluates on a **real, published eye-tracking
+dataset** instead of synthetic data. This is the primary model now.
+
+**Source:** Dostalova, N., Svaricek, R., Sedmidubsky, J., Culemann, W.,
+Sasinka, C., Zezula, P., & Cenek, J. (2024). *ETDD70: Eye-Tracking Dyslexia
+Dataset.* Zenodo. https://doi.org/10.5281/zenodo.13332134 (CC-BY 4.0)
+Related paper: Sedmidubsky et al. 2024, "ETDD70: Eye-Tracking Dataset for
+Classification of Dyslexia using AI-based Methods", SISAP 2024.
+
+**What it contains:** 250 Hz gaze recordings from 70 Czech children
+(9-10 years, 35 dyslexic / 35 non-dyslexic) across three reading tasks
+(syllable reading, natural-text reading, pseudo-text reading), including
+derived per-trial and per-ROI (word/line) statistics.
+
+**Pipeline:**
+1. `src/build_etdd70_dataset.py` — aggregates the per-CSV files into one
+   table of 70 subjects × ~126 features (mean/std of fixation count, dwell
+   time, saccade metrics, regressions, revisits per task + raw-fixation
+   stats). Label comes from `data/ETDD70/etdd70_labels.csv`.
+   Output: `data/ETDD70/etdd70_features.csv`.
+2. `src/train_etdd70_model.py` — same model family as the legacy pipeline
+   (StandardScaler + GradientBoostingClassifier), trained with 5-fold
+   stratified cross-validation. Outputs:
+   - `models/etdd70_pipeline.pkl` (the trained pipeline)
+   - `models/etdd70_metrics.json` (CV metrics + feature importance)
+
+**Cross-validated results (5-fold, all 70 real subjects):**
+
+| Metric | Value |
+|---|---|
+| Accuracy | 0.857 |
+| F1 | 0.853 |
+| Precision | 0.879 |
+| Recall | 0.829 |
+| ROC AUC | 0.894 |
+
+Confusion matrix: 31 TN / 4 FP / 6 FN / 29 TP. The paper reports best
+models around 90% accuracy on this dataset, so these numbers are
+consistent with published results.
+
+**Top discriminative features:** first-fixation duration variance on
+pseudo-text, rereading dwell time on natural text, and word-level dwell-time
+variance — all consistent with the dyslexia literature (excessive
+revisions/regressions on non-predictable text).
+
+**Reproducing from scratch:**
+```bash
+venv/Scripts/python src/build_etdd70_dataset.py
+venv/Scripts/python src/train_etdd70_model.py
+```
+The raw dataset lives in `data/ETDD70/` (≈150 MB compressed; ≈560 MB
+expanded). It is intentionally git-ignored — re-download from the Zenodo
+record above if needed (data is CC-BY 4.0, free to use).
 
 ---
 

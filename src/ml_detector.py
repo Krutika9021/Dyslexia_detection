@@ -14,35 +14,117 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent
-MODEL_PATH = BASE_DIR.parent / "models" / "gb_eye_pipeline.pkl"
+# Live web-app detector model: trained on the 15-field schema the browser
+# sends (age, grade, reading_speed, accuracy, fixation/saccade stats, ...).
+LIVE_MODEL_PATH = BASE_DIR.parent / "models" / "gb_eye_pipeline.pkl"
+# Real-data model: trained on the ETDD70 eye-tracking dataset (70 real
+# subjects) with a 126-feature per-task/per-ROI schema. Computed offline from
+# the dataset's CSVs; used for evaluation and any real-data inference.
+REAL_MODEL_PATH = BASE_DIR.parent / "models" / "etdd70_pipeline.pkl"
+MODEL_PATH = LIVE_MODEL_PATH
 
 
 class DyslexiaMLDetector:
     """
     Production-ready ML-based dyslexia detection system.
     Uses ensemble learning with feature engineering for accurate predictions.
+
+    Two models:
+      - LIVE_MODEL_PATH  (default): matches the 15-field browser payload.
+      - REAL_MODEL_PATH  (ETDD70): matches the 126-field real-eye-tracking
+        dataset schema; use via predict_etdd70() when you have a real
+        ETDD70-style feature row.
     """
-    
+
     def __init__(self, model_path: Optional[Path] = None):
         self.model_path = model_path or MODEL_PATH
+        self.real_model_path = REAL_MODEL_PATH
         self.model = None
+        self.real_model = None
         self.is_loaded = False
+        self.real_is_loaded = False
         self._load_model()
-    
+        self._load_real_model()
+
     def _load_model(self):
-        """Load the trained ML model"""
+        """Load the live payload ML model (15-field schema)."""
         try:
             if self.model_path.exists():
                 with open(self.model_path, 'rb') as f:
                     self.model = pickle.load(f)
                 self.is_loaded = True
-                logger.info(f"✅ ML Model loaded successfully from {self.model_path}")
+                logger.info(f"ML Model loaded successfully from {self.model_path}")
             else:
-                logger.warning(f"⚠️ Model file not found at {self.model_path}. Using fallback detection.")
+                logger.warning(f"Model file not found at {self.model_path}. Using rule-based fallback.")
                 self.is_loaded = False
         except Exception as e:
-            logger.error(f"❌ Error loading model: {e}. Using fallback detection.")
+            logger.error(f"Error loading model {self.model_path}: {e}. Using rule-based fallback.")
             self.is_loaded = False
+
+    def _load_real_model(self):
+        """Load the real-data ETDD70 model (126-field schema), if present."""
+        try:
+            if self.real_model_path.exists():
+                with open(self.real_model_path, 'rb') as f:
+                    self.real_model = pickle.load(f)
+                self.real_is_loaded = True
+                logger.info(f"Real-data ETDD70 model loaded from {self.real_model_path}")
+            else:
+                logger.warning(f"ETDD70 model not found at {self.real_model_path}.")
+                self.real_is_loaded = False
+        except Exception as e:
+            logger.error(f"Error loading ETDD70 model: {e}")
+            self.real_is_loaded = False
+
+    def predict_etdd70(self, feature_row: Dict) -> Dict:
+        """
+        Run the REAL ETDD70 model on a 126-field feature row (as produced by
+        src/build_etdd70_dataset.py / the ETDD70 dataset CSVs).
+        feature_row: dict or pandas Series keyed by ETDD70 feature names.
+        Returns the same result shape as predict().
+        """
+        if not self.real_is_loaded or self.real_model is None:
+            return {
+                'risk': 'Unknown',
+                'risk_score': 0.5,
+                'confidence': 0.0,
+                'prediction': -1,
+                'method': 'etdd70_unavailable',
+                'reason': 'ETDD70 model not loaded',
+            }
+        try:
+            df = pd.DataFrame([feature_row])
+            prediction = self.real_model.predict(df)[0]
+            probabilities = self.real_model.predict_proba(df)[0]
+            confidence = float(probabilities[prediction])
+            risk_score = float(probabilities[1])
+            feature_importance = {}
+            try:
+                importances = self.real_model.named_steps['gb'].feature_importances_
+                names = self.real_model.named_steps['scaler'].feature_names_in_
+                feature_importance = dict(zip(names, importances.tolist()))
+            except Exception:
+                pass
+            risk_level = "High" if risk_score >= 0.7 else ("Medium" if risk_score >= 0.4 else "Low")
+            return {
+                'risk': risk_level,
+                'risk_score': risk_score,
+                'confidence': confidence,
+                'prediction': int(prediction),
+                'method': 'etdd70_real_data',
+                'feature_importance': feature_importance,
+                'features_used': feature_row,
+            }
+        except Exception as e:
+            logger.error(f"ETDD70 prediction error: {e}")
+            return {
+                'risk': 'Unknown',
+                'risk_score': 0.5,
+                'confidence': 0.0,
+                'prediction': -1,
+                'method': 'etdd70_error',
+                'reason': str(e),
+            }
     
     def extract_features(self, payload: Dict) -> Dict:
         """

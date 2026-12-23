@@ -1,0 +1,31 @@
+{
+  "dataset": "ETDD70 (Zenodo, CC-BY 4.0), 70 real subjects (35 dyslexic)",
+  "cv_folds": 5,
+  "accuracy": 0.8571,
+  "f1": 0.8529,
+  "precision": 0.8788,
+  "recall": 0.8286,
+  "roc_auc": 0.8939,
+  "confusion_matrix": [
+    [
+      31,
+      4
+    ],
+    [
+      6,
+      29
+    ]
+  ],
+  "top_features": {
+    "first_fix_dur_aoi_std_T5_Pseudo_Text": 0.1847,
+    "dwell_time_rereading_aoi_mean_T4_Meaningful_Text": 0.0989,
+    "dwell_time_aoi_std_T1_Syllables": 0.0984,
+    "n_revisits_aoi_std_T4_Meaningful_Text": 0.0527,
+    "dwell_time_aoi_mean_T1_Syllables": 0.0521,
+    "mean_fix_dur_aoi_std_T1_Syllables": 0.0423,
+    "n_transit_trial_mean_T4_Meaningful_Text": 0.0418,
+    "mean_fix_dur_aoi_mean_T5_Pseudo_Text": 0.0308,
+    "n_fixations_T1_Syllables": 0.0273,
+    "mean_fix_dur_aoi_std_T5_Pseudo_Text": 0.0266
+  }
+}

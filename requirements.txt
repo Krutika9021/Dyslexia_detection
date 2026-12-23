@@ -1,0 +1,13 @@
+# Core
+fastapi==0.168.4
+uvicorn==0.58.0
+
+# ML / data
+scikit-learn==1.10.0
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+
+# HTTP clients (used by test_gaze.py and the web UI's backend calls)
+requests==2.34.2
+httpx==0.29.0

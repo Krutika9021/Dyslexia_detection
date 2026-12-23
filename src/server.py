@@ -21,7 +21,7 @@ except ImportError:
 try:
     from ml_detector import get_detector
     ml_detector = get_detector()
-    print("✅ ML Detector initialized")
+    print("ML Detector initialized")
 except ImportError as e:
     print(f"Warning: Could not import ML detector: {e}")
     ml_detector = None

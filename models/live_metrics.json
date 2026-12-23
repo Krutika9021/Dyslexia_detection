@@ -1,0 +1,19 @@
+{
+  "dataset": "synthetic 15-field live schema (data/synthetic_eye_dyslexia_dataset.csv)",
+  "cv_folds": 5,
+  "accuracy": 0.9913,
+  "f1": 0.9789,
+  "precision": 0.9805,
+  "recall": 0.9773,
+  "roc_auc": 0.9953,
+  "confusion_matrix": [
+    [
+      1186,
+      6
+    ],
+    [
+      7,
+      301
+    ]
+  ]
+}

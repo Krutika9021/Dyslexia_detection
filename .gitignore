@@ -1,0 +1,33 @@
+# Virtual environment
+venv/
+.env
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.ipynb_checkpoints/
+
+# OS / IDE noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# --- Large raw data: excluded from Git, re-downloadable ---
+# ETDD70 raw eye-tracking CSVs + stimulus images (534MB).
+# The small derived files below are committed so the models stay reproducible.
+data/ETDD70/data/
+data/ETDD70/fixation_images/
+data/ETDD70/rois/
+data/ETDD70/tasks_stimuli/
+data/ETDD70/__MACOSX/
+*.zip
+
+# Runtime-generated app output (results, sessions, per-student CSVs)
+data/results/
+data/sessions/
+
+# Training / synthetic data is kept (small, needed to rebuild the live model)
+# Regeneration notes live in data/ETDD70/README.md
